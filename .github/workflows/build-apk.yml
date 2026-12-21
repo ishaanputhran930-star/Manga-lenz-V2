@@ -1,0 +1,2371 @@
+name: Build MangaLens APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Generate MangaLens Android project files
+        run: |
+          mkdir -p "app"
+          mkdir -p "app/src/main"
+          mkdir -p "app/src/main/java/com/mangalens/app"
+          mkdir -p "app/src/main/java/com/mangalens/app/capture"
+          mkdir -p "app/src/main/java/com/mangalens/app/model"
+          mkdir -p "app/src/main/java/com/mangalens/app/ocr"
+          mkdir -p "app/src/main/java/com/mangalens/app/service"
+          mkdir -p "app/src/main/java/com/mangalens/app/ui"
+          mkdir -p "app/src/main/java/com/mangalens/app/ui/theme"
+          mkdir -p "app/src/main/res/values"
+
+          cat <<'__MANGALENS_EOF__' > "gradle.properties"
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          kotlin.code.style=official
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/proguard-rules.pro"
+          # Keep ML Kit vision classes when minification is enabled
+          -keep class com.google.mlkit.** { *; }
+          -dontwarn com.google.mlkit.**
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "settings.gradle.kts"
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "MangaLens"
+          include(":app")
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "build.gradle.kts"
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/build.gradle.kts"
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+
+          android {
+              namespace = "com.mangalens.app"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.mangalens.app"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = true
+                      proguardFiles(
+                          getDefaultProguardFile("proguard-android-optimize.txt"),
+                          "proguard-rules.pro"
+                      )
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              buildFeatures {
+                  compose = true
+              }
+
+              lint {
+                  abortOnError = false
+                  checkReleaseBuilds = false
+              }
+          }
+
+          dependencies {
+              val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+              implementation(composeBom)
+
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+              implementation("androidx.lifecycle:lifecycle-service:2.8.7")
+              implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.savedstate:savedstate-ktx:1.2.1")
+
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.foundation:foundation")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+              // On-device Latin text recognition (bundled offline model, zero uploads)
+              implementation("com.google.mlkit:text-recognition:16.0.1")
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/AndroidManifest.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <!-- Floating bubble & paused zoom overlay drawn above Chrome -->
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+              <!-- Required for Android 14+ foreground MediaProjection capture -->
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:allowBackup="false"
+                  android:label="MangaLens"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.MangaLens">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".service.FloatingOverlayService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
+              </application>
+          </manifest>
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/res/values/themes.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.MangaLens" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">#09090B</item>
+                  <item name="android:statusBarColor">#09090B</item>
+                  <item name="android:navigationBarColor">#09090B</item>
+              </style>
+          </resources>
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/MainActivity.kt"
+          package com.mangalens.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
+          import androidx.core.content.ContextCompat
+          import com.mangalens.app.model.ReadingDirection
+          import com.mangalens.app.service.FloatingOverlayService
+          import com.mangalens.app.ui.SetupScreen
+          import com.mangalens.app.ui.theme.MangaLensTheme
+
+          class MainActivity : ComponentActivity() {
+
+              private var hasOverlayPermission by mutableStateOf(false)
+              private var hasCapturePermission by mutableStateOf(false)
+              private var readingDirection by mutableStateOf(ReadingDirection.RTL)
+
+              private val projectionLauncher = registerForActivityResult(
+                  ActivityResultContracts.StartActivityForResult()
+              ) { result ->
+                  if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                      hasCapturePermission = true
+                      startOverlayService(result.resultCode, result.data!!)
+                  } else {
+                      hasCapturePermission = false
+                  }
+              }
+
+              private val notificationLauncher = registerForActivityResult(
+                  ActivityResultContracts.RequestPermission()
+              ) { /* Service runs cleanly with or without visible badge */ }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                  readingDirection = ReadingDirection.valueOf(
+                      prefs.getString(KEY_DIRECTION, ReadingDirection.RTL.name) ?: ReadingDirection.RTL.name
+                  )
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      val granted = ContextCompat.checkSelfPermission(
+                          this,
+                          Manifest.permission.POST_NOTIFICATIONS
+                      ) == PackageManager.PERMISSION_GRANTED
+                      if (!granted) {
+                          notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                      }
+                  }
+
+                  refreshPermissionState()
+
+                  setContent {
+                      MangaLensTheme {
+                          SetupScreen(
+                              overlayEnabled = hasOverlayPermission,
+                              captureEnabled = hasCapturePermission,
+                              readingDirection = readingDirection,
+                              onToggleOverlay = { requestOverlayPermission() },
+                              onToggleCapture = { enable ->
+                                  if (enable) {
+                                      requestScreenCapture()
+                                  } else {
+                                      stopOverlayService()
+                                  }
+                              },
+                              onChangeDirection = { next ->
+                                  readingDirection = next
+                                  prefs.edit().putString(KEY_DIRECTION, next.name).apply()
+                                  if (FloatingOverlayService.isRunning) {
+                                      val update = Intent(this, FloatingOverlayService::class.java).apply {
+                                          action = FloatingOverlayService.ACTION_SET_DIRECTION
+                                          putExtra(FloatingOverlayService.EXTRA_DIRECTION, next.name)
+                                      }
+                                      startService(update)
+                                  }
+                              }
+                          )
+                      }
+                  }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  refreshPermissionState()
+              }
+
+              private fun refreshPermissionState() {
+                  hasOverlayPermission = Settings.canDrawOverlays(this)
+                  hasCapturePermission = FloatingOverlayService.isRunning
+              }
+
+              private fun requestOverlayPermission() {
+                  val intent = Intent(
+                      Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                      Uri.parse("package:$packageName")
+                  )
+                  startActivity(intent)
+              }
+
+              private fun requestScreenCapture() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      requestOverlayPermission()
+                      return
+                  }
+                  val projectionManager = getSystemService(MediaProjectionManager::class.java)
+                  projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+              }
+
+              private fun startOverlayService(resultCode: Int, data: Intent) {
+                  try {
+                      val serviceIntent = Intent(this, FloatingOverlayService::class.java).apply {
+                          action = FloatingOverlayService.ACTION_START
+                          putExtra(FloatingOverlayService.EXTRA_RESULT_CODE, resultCode)
+                          putExtra(FloatingOverlayService.EXTRA_RESULT_DATA, data)
+                          putExtra(FloatingOverlayService.EXTRA_DIRECTION, readingDirection.name)
+                      }
+                      ContextCompat.startForegroundService(this, serviceIntent)
+                      android.widget.Toast.makeText(
+                          this,
+                          "MangaLens ready — switch to Chrome and tap the edge bubble",
+                          android.widget.Toast.LENGTH_SHORT
+                      ).show()
+                  } catch (e: Exception) {
+                      hasCapturePermission = false
+                      android.widget.Toast.makeText(
+                          this,
+                          "Could not start overlay: ${e.javaClass.simpleName}: ${e.message}",
+                          android.widget.Toast.LENGTH_LONG
+                      ).show()
+                  }
+              }
+
+              private fun stopOverlayService() {
+                  val stopIntent = Intent(this, FloatingOverlayService::class.java).apply {
+                      action = FloatingOverlayService.ACTION_STOP
+                  }
+                  startService(stopIntent)
+                  hasCapturePermission = false
+              }
+
+              companion object {
+                  private const val PREFS_NAME = "mangalens_prefs"
+                  private const val KEY_DIRECTION = "reading_direction"
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/model/SpeechBubble.kt"
+          package com.mangalens.app.model
+
+          import android.graphics.RectF
+
+          enum class ReadingDirection {
+              /** Standard Japanese manga order: Right-to-Left, Top-to-Bottom */
+              RTL,
+
+              /** Korean manhwa / Western comic order: Left-to-Right, Top-to-Bottom */
+              LTR
+          }
+
+          /**
+           * Represents a grouped dialogue cluster detected on-device by ML Kit.
+           * [bounds] uses pixel coordinates matching the captured screen Bitmap.
+           */
+          data class SpeechBubble(
+              val id: Int,
+              val bounds: RectF,
+              val text: String,
+              val lineCount: Int
+          )
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/model/MangaAnalysis.kt"
+          package com.mangalens.app.model
+
+          enum class TextElementKind(val tag: String) {
+              SPEECH("SPEECH"),
+              THOUGHT("THOUGHT"),
+              NARRATOR("NARRATOR"),
+              SFX("SFX")
+          }
+
+          data class DialogueEntry(
+              val order: Int,
+              val bubbleIndex: Int,
+              val kind: TextElementKind,
+              val speakerOrLocation: String,
+              val exactText: String,
+              val isUnclear: Boolean
+          )
+
+          data class PanelReport(
+              val number: Int,
+              val positionLabel: String,
+              val visual: String,
+              val firstBubbleIndex: Int,
+              val entries: List<DialogueEntry>
+          )
+
+          data class PageAnalysisReport(
+              val bands: List<PanelReport>,
+              val summary: String
+          ) {
+              fun toPlainText(): String {
+                  val sb = StringBuilder()
+                  bands.forEachIndexed { idx, band ->
+                      if (idx > 0) sb.append("\n")
+                      sb.append("Band/Panel ").append(band.number).append(" (").append(band.positionLabel).append("):\n")
+                      sb.append("- Visual: ").append(band.visual).append("\n")
+                      if (band.entries.isEmpty()) {
+                          sb.append("- Text: (none)\n")
+                      } else {
+                          sb.append("- Text:\n")
+                          band.entries.forEach { entry ->
+                              sb.append("  ")
+                                  .append(entry.order)
+                                  .append(". [")
+                                  .append(entry.kind.tag)
+                                  .append("] (")
+                                  .append(entry.speakerOrLocation)
+                                  .append("): ")
+                                  .append('"')
+                                  .append(entry.exactText)
+                                  .append('"')
+                                  .append("\n")
+                          }
+                      }
+                  }
+                  sb.append("\nSummary: ").append(summary)
+                  return sb.toString()
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/ocr/BubbleDetector.kt"
+          package com.mangalens.app.ocr
+
+          import android.graphics.Bitmap
+          import android.graphics.RectF
+          import com.google.mlkit.vision.common.InputImage
+          import com.google.mlkit.vision.text.TextRecognition
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+          import com.mangalens.app.model.ReadingDirection
+          import com.mangalens.app.model.SpeechBubble
+          import kotlinx.coroutines.tasks.await
+          import kotlin.math.abs
+          import kotlin.math.max
+          import kotlin.math.min
+
+          /**
+           * Runs 100% on-device Google ML Kit Text Recognition and merges nearby
+           * dialogue lines inside the same speech bubble using union-find clustering.
+           */
+          class BubbleDetector {
+
+              private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+              suspend fun detectBubbles(
+                  bitmap: Bitmap,
+                  direction: ReadingDirection
+              ): List<SpeechBubble> {
+                  val image = InputImage.fromBitmap(bitmap, 0)
+                  val visionText = recognizer.process(image).await()
+
+                  // 1. Collect raw text line boxes, filtering tiny artifacts & Chrome URL/nav bars
+                  val lineBoxes = mutableListOf<RawLine>()
+                  val minArea = (bitmap.width * bitmap.height) * 0.00018f
+                  val topChromeCutoff = bitmap.height * 0.085f
+                  val bottomNavCutoff = bitmap.height * 0.955f
+
+                  for (block in visionText.textBlocks) {
+                      for (line in block.lines) {
+                          val box = line.boundingBox ?: continue
+                          val clean = line.text.trim()
+                          if (clean.length < 2) continue
+                          if (box.bottom < topChromeCutoff) continue
+                          if (box.top > bottomNavCutoff) continue
+
+                          val rect = RectF(box)
+                          if (rect.width() * rect.height() < minArea) continue
+
+                          lineBoxes.add(RawLine(rect, clean))
+                      }
+                  }
+
+                  if (lineBoxes.isEmpty()) return emptyList()
+
+                  // 2. Union-find proximity grouping to merge lines belonging to one speech bubble
+                  val n = lineBoxes.size
+                  val parent = IntArray(n) { it }
+
+                  fun find(x: Int): Int {
+                      var cur = x
+                      while (parent[cur] != cur) {
+                          parent[cur] = parent[parent[cur]]
+                          cur = parent[cur]
+                      }
+                      return cur
+                  }
+
+                  fun union(a: Int, b: Int) {
+                      val ra = find(a)
+                      val rb = find(b)
+                      if (ra != rb) parent[rb] = ra
+                  }
+
+                  val maxHorizGap = bitmap.width * 0.055f
+                  val maxVertGap = bitmap.height * 0.026f
+
+                  for (i in 0 until n) {
+                      for (j in i + 1 until n) {
+                          val a = lineBoxes[i].rect
+                          val b = lineBoxes[j].rect
+                          val dx = max(0f, max(a.left - b.right, b.left - a.right))
+                          val dy = max(0f, max(a.top - b.bottom, b.top - a.bottom))
+                          val horizOverlap = min(a.right, b.right) - max(a.left, b.left)
+
+                          val avgHeight = (a.height() + b.height()) * 0.5f
+                          val stackedSameBubble = horizOverlap > -maxHorizGap && dy <= max(maxVertGap, avgHeight * 1.15f)
+                          val adjacentSameLine = dx <= maxHorizGap && dy <= avgHeight * 0.4f
+
+                          if (stackedSameBubble || adjacentSameLine) {
+                              union(i, j)
+                          }
+                      }
+                  }
+
+                  // 3. Merge clustered lines into both tight bounds (for XY-cut gutters) & padded zoom bounds
+                  val clusters = lineBoxes.indices.groupBy { find(it) }
+                  val padX = bitmap.width * 0.020f
+                  val padY = bitmap.height * 0.014f
+
+                  val rawItems = clusters.values.map { indices ->
+                      val sortedLines = indices.map { lineBoxes[it] }.sortedBy { it.rect.top }
+                      val tight = RectF(sortedLines.first().rect)
+                      sortedLines.drop(1).forEach { tight.union(it.rect) }
+
+                      val padded = RectF(tight)
+                      padded.inset(-padX, -padY)
+                      padded.left = padded.left.coerceAtLeast(0f)
+                      padded.top = padded.top.coerceAtLeast(0f)
+                      padded.right = padded.right.coerceAtMost(bitmap.width.toFloat())
+                      padded.bottom = padded.bottom.coerceAtMost(bitmap.height.toFloat())
+
+                      ClusterItem(
+                          tightBounds = tight,
+                          bubble = SpeechBubble(
+                              id = 0,
+                              bounds = padded,
+                              text = sortedLines.joinToString(" ") { it.text },
+                              lineCount = sortedLines.size
+                          )
+                      )
+                  }
+
+                  // 4. Sort using recursive XY-cut panel reading order (Top-to-Bottom, then RTL or LTR columns)
+                  val ordered = sortByXYCut(
+                      items = rawItems,
+                      minGapX = bitmap.width * 0.006f,
+                      minGapY = bitmap.height * 0.006f,
+                      direction = direction
+                  )
+                  return ordered.mapIndexed { index, item ->
+                      item.bubble.copy(id = index + 1)
+                  }
+              }
+
+              /**
+               * Recursive XY-cut ordering matches real manga layouts:
+               * - Clean horizontal gutters split the page into panel rows (Top-to-Bottom).
+               * - Within a row, clean vertical gutters split side-by-side panels into columns
+               *   (read COMPLETELY top-to-bottom on the right panel before moving to the left panel).
+               */
+              private fun sortByXYCut(
+                  items: List<ClusterItem>,
+                  minGapX: Float,
+                  minGapY: Float,
+                  direction: ReadingDirection
+              ): List<ClusterItem> {
+                  if (items.size <= 1) return items
+
+                  // Try horizontal cut first (Top-to-Bottom panel rows)
+                  val rowGroups = splitAlongAxis(items, horizontal = false, minGap = minGapY)
+                  if (rowGroups.size >= 2) {
+                      return rowGroups.flatMap { group ->
+                          sortByXYCut(group, minGapX, minGapY, direction)
+                      }
+                  }
+
+                  // Otherwise try vertical cut (Right-to-Left columns for manga, Left-to-Right for manhwa)
+                  val colGroups = splitAlongAxis(items, horizontal = true, minGap = minGapX)
+                  if (colGroups.size >= 2) {
+                      val orderedCols = if (direction == ReadingDirection.RTL) {
+                          colGroups.reversed()
+                      } else {
+                          colGroups
+                      }
+                      return orderedCols.flatMap { group ->
+                          sortByXYCut(group, minGapX, minGapY, direction)
+                      }
+                  }
+
+                  // Fallback for overlapping bubbles inside one panel
+                  return items.sortedWith { a, b ->
+                      val ra = a.tightBounds
+                      val rb = b.tightBounds
+                      val dy = ra.centerY() - rb.centerY()
+                      val vertThreshold = min(ra.height(), rb.height()) * 0.7f
+                      if (abs(dy) > vertThreshold) {
+                          dy.compareTo(0f)
+                      } else if (direction == ReadingDirection.RTL) {
+                          rb.centerX().compareTo(ra.centerX())
+                      } else {
+                          ra.centerX().compareTo(rb.centerX())
+                      }
+                  }
+              }
+
+              private fun splitAlongAxis(
+                  items: List<ClusterItem>,
+                  horizontal: Boolean,
+                  minGap: Float
+              ): List<List<ClusterItem>> {
+                  val sorted = items.sortedBy {
+                      if (horizontal) it.tightBounds.left else it.tightBounds.top
+                  }
+                  val groups = mutableListOf<MutableList<ClusterItem>>()
+                  var current = mutableListOf<ClusterItem>()
+                  var currentEnd = Float.NEGATIVE_INFINITY
+
+                  for (item in sorted) {
+                      val start = if (horizontal) item.tightBounds.left else item.tightBounds.top
+                      val end = if (horizontal) item.tightBounds.right else item.tightBounds.bottom
+                      if (current.isEmpty()) {
+                          current.add(item)
+                          currentEnd = end
+                      } else if (start > currentEnd + minGap) {
+                          groups.add(current)
+                          current = mutableListOf(item)
+                          currentEnd = end
+                      } else {
+                          current.add(item)
+                          currentEnd = max(currentEnd, end)
+                      }
+                  }
+                  if (current.isNotEmpty()) groups.add(current)
+                  return groups
+              }
+
+              fun close() {
+                  recognizer.close()
+              }
+
+              private data class RawLine(val rect: RectF, val text: String)
+              private data class ClusterItem(val tightBounds: RectF, val bubble: SpeechBubble)
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/ocr/MangaLayoutAnalyzer.kt"
+          package com.mangalens.app.ocr
+
+          import android.graphics.Bitmap
+          import android.graphics.RectF
+          import com.mangalens.app.model.DialogueEntry
+          import com.mangalens.app.model.PageAnalysisReport
+          import com.mangalens.app.model.PanelReport
+          import com.mangalens.app.model.ReadingDirection
+          import com.mangalens.app.model.SpeechBubble
+          import com.mangalens.app.model.TextElementKind
+          import kotlin.math.abs
+
+          /**
+           * Offline universal manga reader: scans the captured page as horizontal bands
+           * from TOP to BOTTOM, reads every text block strictly RIGHT to LEFT (upper-right
+           * before lower-left when stacked diagonally), preserves OCR text verbatim, tags
+           * each block as [SPEECH], [THOUGHT], [NARRATOR], or [SFX], and marks uncertain
+           * fragments as [UNCLEAR] instead of guessing.
+           */
+          object MangaLayoutAnalyzer {
+
+              fun analyze(
+                  bitmap: Bitmap,
+                  bubbles: List<SpeechBubble>,
+                  direction: ReadingDirection
+              ): PageAnalysisReport {
+                  val width = bitmap.width.coerceAtLeast(1)
+                  val height = bitmap.height.coerceAtLeast(1)
+
+                  if (bubbles.isEmpty()) {
+                      return PageAnalysisReport(
+                          bands = listOf(
+                              PanelReport(
+                                  number = 1,
+                                  positionLabel = "Full Page",
+                                  visual = "no readable text detected",
+                                  firstBubbleIndex = -1,
+                                  entries = listOf(
+                                      DialogueEntry(
+                                          order = 1,
+                                          bubbleIndex = -1,
+                                          kind = TextElementKind.NARRATOR,
+                                          speakerOrLocation = "offline OCR",
+                                          exactText = "[UNCLEAR]",
+                                          isUnclear = true
+                                      )
+                                  )
+                              )
+                          ),
+                          summary = "No readable English text was detected on this capture. It may be a silent panel, non-Latin script, or low-resolution lettering — try zooming in or inspecting visually."
+                      )
+                  }
+
+                  // Step 1: Group detected text blocks into horizontal bands from TOP to BOTTOM
+                  val topSortedIndices = bubbles.indices.sortedBy { bubbles[it].bounds.top }
+                  val bandThresholdY = height * 0.14f
+                  val rawBands = mutableListOf<MutableList<Int>>()
+
+                  for (idx in topSortedIndices) {
+                      val rect = bubbles[idx].bounds
+                      val current = rawBands.lastOrNull()
+                      if (current == null) {
+                          rawBands.add(mutableListOf(idx))
+                      } else {
+                          val bandBottom = current.maxOf { bubbles[it].bounds.bottom }
+                          val bandCenterY = current.map { bubbles[it].bounds.centerY() }.average().toFloat()
+                          val overlapsVertically = rect.top <= bandBottom + height * 0.03f
+                          val closeCenterY = abs(rect.centerY() - bandCenterY) <= bandThresholdY
+                          if (overlapsVertically && closeCenterY) {
+                              current.add(idx)
+                          } else {
+                              rawBands.add(mutableListOf(idx))
+                          }
+                      }
+                  }
+
+                  // Step 2: Inside each band, sort strictly RIGHT-to-LEFT (upper-right before lower-left)
+                  val diagToleranceY = height * 0.045f
+                  val bandReports = rawBands.mapIndexed { bIdx, indices ->
+                      val ordered = indices.sortedWith { a, b ->
+                          val ba = bubbles[a].bounds
+                          val bb = bubbles[b].bounds
+                          val dy = ba.top - bb.top
+                          if (abs(dy) > diagToleranceY) {
+                              dy.compareTo(0f)
+                          } else {
+                              if (direction == ReadingDirection.RTL) {
+                                  bb.centerX().compareTo(ba.centerX())
+                              } else {
+                                  ba.centerX().compareTo(bb.centerX())
+                              }
+                          }
+                      }
+
+                      val union = RectF(bubbles[ordered.first()].bounds)
+                      ordered.forEach { union.union(bubbles[it].bounds) }
+
+                      val posLabel = computePositionLabel(union, width, height)
+                      val visual = computeMinimalVisualPhrase(union, ordered.size, width, height)
+
+                      val entries = ordered.mapIndexed { eIdx, bubbleIdx ->
+                          val bubble = bubbles[bubbleIdx]
+                          val verbatim = bubble.text.replace('\n', ' ').trim()
+                          val edgeCropped =
+                              bubble.bounds.left <= width * 0.02f ||
+                                  bubble.bounds.right >= width * 0.98f ||
+                                  bubble.bounds.top <= height * 0.02f ||
+                                  bubble.bounds.bottom >= height * 0.98f
+                          val unclear = verbatim.isBlank() || verbatim.length <= 1 || edgeCropped
+                          val displayText = if (verbatim.isBlank()) "[UNCLEAR]" else if (edgeCropped) "$verbatim [UNCLEAR]" else verbatim
+                          val kind = classifyBlock(bubble, verbatim)
+                          val loc = describeLocation(bubble.bounds, width, height, kind, edgeCropped)
+
+                          DialogueEntry(
+                              order = eIdx + 1,
+                              bubbleIndex = bubbleIdx,
+                              kind = kind,
+                              speakerOrLocation = loc,
+                              exactText = displayText,
+                              isUnclear = unclear
+                          )
+                      }
+
+                      PanelReport(
+                          number = bIdx + 1,
+                          positionLabel = posLabel,
+                          visual = visual,
+                          firstBubbleIndex = ordered.first(),
+                          entries = entries
+                      )
+                  }
+
+                  val summary = buildSummary(bandReports, direction)
+                  return PageAnalysisReport(
+                      bands = bandReports,
+                      summary = summary
+                  )
+              }
+
+              private fun computePositionLabel(union: RectF, width: Int, height: Int): String {
+                  val cy = union.centerY() / height
+                  val cx = union.centerX() / width
+                  val vLabel = when {
+                      cy < 0.34f -> "Top"
+                      cy < 0.67f -> "Middle"
+                      else -> "Bottom"
+                  }
+                  val hLabel = when {
+                      union.width() > width * 0.62f -> "Full"
+                      cx < 0.38f -> "Left"
+                      cx > 0.62f -> "Right"
+                      else -> "Center"
+                  }
+                  return if (hLabel == "Full") "$vLabel Band" else "$vLabel-$hLabel"
+              }
+
+              private fun computeMinimalVisualPhrase(union: RectF, count: Int, width: Int, height: Int): String {
+                  val areaFrac = (union.width() * union.height()) / (width.toFloat() * height.toFloat())
+                  val sizeWord = when {
+                      areaFrac > 0.25f -> "wide band"
+                      areaFrac < 0.05f -> "tight beat"
+                      else -> "panel band"
+                  }
+                  return if (count == 1) "1 text block in $sizeWord" else "$count text blocks in $sizeWord"
+              }
+
+              private fun classifyBlock(bubble: SpeechBubble, clean: String): TextElementKind {
+                  val letters = clean.filter { it.isLetter() }
+                  val upperRatio = if (letters.isEmpty()) 0f else letters.count { it.isUpperCase() }.toFloat() / letters.length
+                  val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+                  val aspect = bubble.bounds.width() / bubble.bounds.height().coerceAtLeast(1f)
+
+                  return when {
+                      (clean.startsWith('(') && clean.endsWith(')')) ||
+                          (clean.startsWith('~') && clean.endsWith('~')) -> TextElementKind.THOUGHT
+                      aspect > 2.3f && bubble.lineCount >= 2 && words.size >= 5 && !clean.contains('!') ->
+                          TextElementKind.NARRATOR
+                      words.size <= 2 && clean.length <= 10 && !clean.contains('?') && upperRatio > 0.8f ->
+                          TextElementKind.SFX
+                      else -> TextElementKind.SPEECH
+                  }
+              }
+
+              private fun describeLocation(
+                  rect: RectF,
+                  width: Int,
+                  height: Int,
+                  kind: TextElementKind,
+                  edgeCropped: Boolean
+              ): String {
+                  val h = when {
+                      rect.centerX() < width * 0.36f -> "left"
+                      rect.centerX() > width * 0.64f -> "right"
+                      else -> "center"
+                  }
+                  val v = when {
+                      rect.centerY() < height * 0.36f -> "upper"
+                      rect.centerY() > height * 0.68f -> "lower"
+                      else -> "mid"
+                  }
+                  val base = when (kind) {
+                      TextElementKind.SFX -> "$v-$h SFX"
+                      TextElementKind.NARRATOR -> "$v-$h caption"
+                      TextElementKind.THOUGHT -> "$v-$h thought"
+                      TextElementKind.SPEECH -> if (edgeCropped) "edge/off-panel?" else "$v-$h bubble"
+                  }
+                  return base
+              }
+
+              private fun buildSummary(bands: List<PanelReport>, direction: ReadingDirection): String {
+                  val allEntries = bands.flatMap { it.entries }
+                  val orderText = if (direction == ReadingDirection.RTL) "right-to-left, top-to-bottom" else "left-to-right, top-to-bottom"
+                  if (allEntries.isEmpty()) {
+                      return "No text lines were detected on this page."
+                  }
+                  val first = allEntries.first().exactText.take(64)
+                  val last = allEntries.last().exactText.take(64)
+                  val unclearCount = allEntries.count { it.isUnclear }
+                  val tail = if (unclearCount > 0) {
+                      " $unclearCount block(s) are marked [UNCLEAR] for visual verification."
+                  } else {
+                      ""
+                  }
+                  return if (allEntries.size == 1) {
+                      "Read $orderText across 1 band: '$first'.$tail"
+                  } else {
+                      "Read $orderText across ${bands.size} band(s) (${allEntries.size} text blocks), starting with '$first' and ending with '$last'.$tail"
+                  }
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/capture/ScreenCaptureManager.kt"
+          package com.mangalens.app.capture
+
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.PixelFormat
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.Handler
+          import android.os.Looper
+          import android.util.DisplayMetrics
+          import android.view.WindowManager
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.withContext
+
+          /**
+           * Keeps one lightweight MediaProjection VirtualDisplay alive while the floating
+           * service runs (complying with Android 14+ single-consent rules) and grabs a
+           * single Bitmap only when the user taps the floating bubble.
+           * Nothing is written to disk or sent over the network.
+           */
+          class ScreenCaptureManager(private val context: Context) {
+
+              private var mediaProjection: MediaProjection? = null
+              private var virtualDisplay: VirtualDisplay? = null
+              private var imageReader: ImageReader? = null
+
+              private var screenWidth = 1080
+              private var screenHeight = 2400
+              private var densityDpi = 420
+
+              private val mainHandler = Handler(Looper.getMainLooper())
+
+              fun start(resultCode: Int, data: Intent, onProjectionStopped: () -> Unit) {
+                  updateDisplayMetrics()
+
+                  val manager = context.getSystemService(MediaProjectionManager::class.java)
+                  val projection = manager.getMediaProjection(resultCode, data) ?: return
+                  mediaProjection = projection
+
+                  // Android 14+ requires registering a callback before createVirtualDisplay()
+                  projection.registerCallback(object : MediaProjection.Callback() {
+                      override fun onStop() {
+                          release()
+                          onProjectionStopped()
+                      }
+                  }, mainHandler)
+
+                  val reader = ImageReader.newInstance(
+                      screenWidth,
+                      screenHeight,
+                      PixelFormat.RGBA_8888,
+                      2
+                  )
+                  imageReader = reader
+
+                  virtualDisplay = projection.createVirtualDisplay(
+                      "MangaLensCapture",
+                      screenWidth,
+                      screenHeight,
+                      densityDpi,
+                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                      reader.surface,
+                      null,
+                      mainHandler
+                  )
+              }
+
+              /**
+               * Captures the latest on-screen frame strictly in memory.
+               * Caller MUST recycle the returned Bitmap when the overlay is dismissed.
+               */
+              suspend fun captureSingleFrame(): Bitmap? = withContext(Dispatchers.Default) {
+                  val reader = imageReader ?: return@withContext null
+
+                  // Flush any stale buffered frame, wait briefly for a clean frame after hiding bubble
+                  reader.acquireLatestImage()?.close()
+                  delay(60)
+
+                  var image = reader.acquireLatestImage()
+                  var attempts = 0
+                  while (image == null && attempts < 8) {
+                      delay(35)
+                      image = reader.acquireLatestImage()
+                      attempts++
+                  }
+
+                  val frame = image ?: return@withContext null
+                  try {
+                      val plane = frame.planes[0]
+                      val buffer = plane.buffer
+                      buffer.rewind()
+                      val pixelStride = plane.pixelStride
+                      val rowStride = plane.rowStride
+                      val width = frame.width
+                      val height = frame.height
+                      val rowPadding = rowStride - pixelStride * width
+
+                      val paddedBitmap = Bitmap.createBitmap(
+                          width + rowPadding / pixelStride,
+                          height,
+                          Bitmap.Config.ARGB_8888
+                      )
+                      paddedBitmap.copyPixelsFromBuffer(buffer)
+
+                      return@withContext if (rowPadding == 0) {
+                          paddedBitmap
+                      } else {
+                          val cropped = Bitmap.createBitmap(paddedBitmap, 0, 0, width, height)
+                          paddedBitmap.recycle()
+                          cropped
+                      }
+                  } finally {
+                      frame.close()
+                  }
+              }
+
+              fun release() {
+                  virtualDisplay?.release()
+                  virtualDisplay = null
+                  imageReader?.close()
+                  imageReader = null
+                  mediaProjection?.stop()
+                  mediaProjection = null
+              }
+
+              private fun updateDisplayMetrics() {
+                  val wm = context.getSystemService(WindowManager::class.java)
+                  val metrics = DisplayMetrics()
+                  if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                      val bounds = wm.currentWindowMetrics.bounds
+                      screenWidth = bounds.width()
+                      screenHeight = bounds.height()
+                      densityDpi = context.resources.configuration.densityDpi
+                  } else {
+                      @Suppress("DEPRECATION")
+                      wm.defaultDisplay.getRealMetrics(metrics)
+                      screenWidth = metrics.widthPixels
+                      screenHeight = metrics.heightPixels
+                      densityDpi = metrics.densityDpi
+                  }
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/service/ComposeOverlayOwner.kt"
+          package com.mangalens.app.service
+
+          import androidx.lifecycle.Lifecycle
+          import androidx.lifecycle.LifecycleOwner
+          import androidx.lifecycle.LifecycleRegistry
+          import androidx.lifecycle.ViewModelStore
+          import androidx.lifecycle.ViewModelStoreOwner
+          import androidx.savedstate.SavedStateRegistry
+          import androidx.savedstate.SavedStateRegistryController
+          import androidx.savedstate.SavedStateRegistryOwner
+
+          /**
+           * WindowManager overlay views attached from a Service have no Activity host.
+           * Attach this owner via Lifecycle, ViewModelStore, and SavedState owners
+           * before calling addView(composeView, params).
+           */
+          class ComposeOverlayOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
+
+              private val lifecycleRegistry = LifecycleRegistry(this)
+              private val store = ViewModelStore()
+              private val savedStateController = SavedStateRegistryController.create(this)
+
+              override val lifecycle: Lifecycle
+                  get() = lifecycleRegistry
+
+              override val viewModelStore: ViewModelStore
+                  get() = store
+
+              override val savedStateRegistry: SavedStateRegistry
+                  get() = savedStateController.savedStateRegistry
+
+              fun onCreate() {
+                  savedStateController.performRestore(null)
+                  lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+                  lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+                  lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+              }
+
+              fun onDestroy() {
+                  lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+                  lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+                  lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+                  store.clear()
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/service/FloatingOverlayService.kt"
+          package com.mangalens.app.service
+
+          import android.animation.ValueAnimator
+          import android.annotation.SuppressLint
+          import android.app.Activity
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Bitmap
+          import android.graphics.PixelFormat
+          import android.os.Build
+          import android.os.IBinder
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.ViewConfiguration
+          import android.view.WindowManager
+          import android.view.animation.DecelerateInterpolator
+          import android.widget.Toast
+          import android.os.Handler
+          import android.os.Looper
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.ui.platform.ComposeView
+          import androidx.core.app.NotificationCompat
+          import androidx.lifecycle.setViewTreeLifecycleOwner
+          import androidx.lifecycle.setViewTreeViewModelStoreOwner
+          import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+          import com.mangalens.app.MainActivity
+          import com.mangalens.app.capture.ScreenCaptureManager
+          import com.mangalens.app.model.PageAnalysisReport
+          import com.mangalens.app.model.ReadingDirection
+          import com.mangalens.app.model.SpeechBubble
+          import com.mangalens.app.ocr.BubbleDetector
+          import com.mangalens.app.ocr.MangaLayoutAnalyzer
+          import com.mangalens.app.ui.FloatingBubbleIcon
+          import com.mangalens.app.ui.OverlayViewer
+          import com.mangalens.app.ui.theme.MangaLensTheme
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.SupervisorJob
+          import kotlinx.coroutines.cancel
+          import kotlinx.coroutines.launch
+          import kotlin.math.abs
+
+          class FloatingOverlayService : Service() {
+
+              private lateinit var windowManager: WindowManager
+              private lateinit var captureManager: ScreenCaptureManager
+              private lateinit var bubbleDetector: BubbleDetector
+
+              private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+              private var bubbleView: ComposeView? = null
+              private var bubbleParams: WindowManager.LayoutParams? = null
+              private var bubbleOwner: ComposeOverlayOwner? = null
+
+              private var overlayView: ComposeView? = null
+              private var overlayOwner: ComposeOverlayOwner? = null
+
+              private var activeBitmap: Bitmap? = null
+              private var readingDirection = ReadingDirection.RTL
+              private var isCapturing = false
+
+              private val overlayBubbles = mutableStateOf<List<SpeechBubble>>(emptyList())
+              private val overlayAnalysisState = mutableStateOf<PageAnalysisReport?>(null)
+              private val overlayBitmapState = mutableStateOf<Bitmap?>(null)
+
+              override fun onCreate() {
+                  super.onCreate()
+                  isRunning = true
+                  windowManager = getSystemService(WindowManager::class.java)
+                  captureManager = ScreenCaptureManager(this)
+                  bubbleDetector = BubbleDetector()
+                  createNotificationChannel()
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  when (intent?.action) {
+                      ACTION_START -> {
+                          val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                          val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                              intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+                          } else {
+                              @Suppress("DEPRECATION")
+                              intent.getParcelableExtra(EXTRA_RESULT_DATA)
+                          }
+                          intent.getStringExtra(EXTRA_DIRECTION)?.let {
+                              readingDirection = ReadingDirection.valueOf(it)
+                          }
+
+                          try {
+                              startForegroundCompat()
+                          } catch (e: Exception) {
+                              Toast.makeText(
+                                  this,
+                                  "Foreground service blocked: ${e.javaClass.simpleName}",
+                                  Toast.LENGTH_LONG
+                              ).show()
+                              stopSelf()
+                              return START_NOT_STICKY
+                          }
+
+                          if (resultCode == Activity.RESULT_OK && resultData != null) {
+                              try {
+                                  captureManager.start(resultCode, resultData) { stopSelf() }
+                                  showFloatingBubble()
+                              } catch (e: Exception) {
+                                  Toast.makeText(
+                                      this,
+                                      "Overlay error: ${e.javaClass.simpleName}: ${e.message}",
+                                      Toast.LENGTH_LONG
+                                  ).show()
+                                  stopSelf()
+                              }
+                          } else {
+                              stopSelf()
+                          }
+                      }
+                      ACTION_SET_DIRECTION -> {
+                          intent.getStringExtra(EXTRA_DIRECTION)?.let {
+                              readingDirection = ReadingDirection.valueOf(it)
+                          }
+                      }
+                      ACTION_STOP -> stopSelf()
+                  }
+                  return START_NOT_STICKY
+              }
+
+              private fun startForegroundCompat() {
+                  val openIntent = PendingIntent.getActivity(
+                      this,
+                      0,
+                      Intent(this, MainActivity::class.java),
+                      PendingIntent.FLAG_IMMUTABLE
+                  )
+                  val stopIntent = PendingIntent.getService(
+                      this,
+                      1,
+                      Intent(this, FloatingOverlayService::class.java).apply { action = ACTION_STOP },
+                      PendingIntent.FLAG_IMMUTABLE
+                  )
+
+                  val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                      .setSmallIcon(android.R.drawable.ic_menu_zoom)
+                      .setContentTitle("MangaLens active")
+                      .setContentText("Tap the edge bubble to zoom into speech bubbles.")
+                      .setOngoing(true)
+                      .setContentIntent(openIntent)
+                      .addAction(0, "Stop", stopIntent)
+                      .build()
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      startForeground(
+                          NOTIFICATION_ID,
+                          notification,
+                          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                      )
+                  } else {
+                      startForeground(NOTIFICATION_ID, notification)
+                  }
+              }
+
+              @SuppressLint("ClickableViewAccessibility")
+              private fun showFloatingBubble() {
+                  if (bubbleView != null) return
+
+                  val density = resources.displayMetrics.density
+                  val sizePx = (52 * density).toInt()
+                  val edgeMargin = (12 * density).toInt()
+
+                  val params = WindowManager.LayoutParams(
+                      sizePx,
+                      sizePx,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      x = resources.displayMetrics.widthPixels - sizePx - edgeMargin
+                      y = (resources.displayMetrics.heightPixels * 0.56f).toInt()
+                  }
+
+                  val owner = ComposeOverlayOwner().apply { onCreate() }
+                  val view = ComposeView(this).apply {
+                      setViewTreeLifecycleOwner(owner)
+                      setViewTreeViewModelStoreOwner(owner)
+                      setViewTreeSavedStateRegistryOwner(owner)
+                      setContent {
+                          MangaLensTheme {
+                              FloatingBubbleIcon()
+                          }
+                      }
+                  }
+
+                  val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+                  var startX = 0
+                  var startY = 0
+                  var touchDownX = 0f
+                  var touchDownY = 0f
+                  var isDragging = false
+
+                  view.setOnTouchListener { _, event ->
+                      when (event.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> {
+                              startX = params.x
+                              startY = params.y
+                              touchDownX = event.rawX
+                              touchDownY = event.rawY
+                              isDragging = false
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              val dx = (event.rawX - touchDownX).toInt()
+                              val dy = (event.rawY - touchDownY).toInt()
+                              if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                                  isDragging = true
+                              }
+                              if (isDragging) {
+                                  params.x = startX + dx
+                                  params.y = (startY + dy).coerceIn(
+                                      (48 * density).toInt(),
+                                      resources.displayMetrics.heightPixels - sizePx - (48 * density).toInt()
+                                  )
+                                  windowManager.updateViewLayout(view, params)
+                              }
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              if (isDragging) {
+                                  snapBubbleToEdge(view, params, sizePx, edgeMargin)
+                              } else {
+                                  onBubbleTapped()
+                              }
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+
+                  bubbleOwner = owner
+                  bubbleParams = params
+                  bubbleView = view
+                  windowManager.addView(view, params)
+              }
+
+              private fun snapBubbleToEdge(
+                  view: View,
+                  params: WindowManager.LayoutParams,
+                  sizePx: Int,
+                  edgeMargin: Int
+              ) {
+                  val screenW = resources.displayMetrics.widthPixels
+                  val targetX = if (params.x + sizePx / 2 < screenW / 2) {
+                      edgeMargin
+                  } else {
+                      screenW - sizePx - edgeMargin
+                  }
+                  ValueAnimator.ofInt(params.x, targetX).apply {
+                      duration = 180
+                      interpolator = DecelerateInterpolator()
+                      addUpdateListener { anim ->
+                          params.x = anim.animatedValue as Int
+                          if (view.isAttachedToWindow) {
+                              windowManager.updateViewLayout(view, params)
+                          }
+                      }
+                      start()
+                  }
+              }
+
+              private fun onBubbleTapped() {
+                  if (isCapturing || overlayView != null) return
+                  isCapturing = true
+
+                  serviceScope.launch {
+                      try {
+                          // Temporarily hide bubble so it never appears inside its own capture
+                          bubbleView?.visibility = View.INVISIBLE
+
+                          val captured = captureManager.captureSingleFrame()
+                          if (captured == null) {
+                              bubbleView?.visibility = View.VISIBLE
+                              Toast.makeText(
+                                  this@FloatingOverlayService,
+                                  "Could not capture screen. Re-enable Screen Capture & select Entire screen.",
+                                  Toast.LENGTH_LONG
+                              ).show()
+                              return@launch
+                          }
+
+                          // Store active frame & run on-device ML Kit detection
+                          activeBitmap = captured
+                          overlayBitmapState.value = captured
+                          val detected = try {
+                              bubbleDetector.detectBubbles(captured, readingDirection)
+                          } catch (_: Exception) {
+                              emptyList()
+                          }
+                          overlayBubbles.value = detected
+                          overlayAnalysisState.value = try {
+                              MangaLayoutAnalyzer.analyze(captured, detected, readingDirection)
+                          } catch (_: Exception) {
+                              null
+                          }
+
+                          if (detected.isEmpty()) {
+                              Toast.makeText(
+                                  this@FloatingOverlayService,
+                                  "No dialogue text detected on this screen",
+                                  Toast.LENGTH_SHORT
+                              ).show()
+                          }
+
+                          showOverlayViewer()
+                      } catch (e: Exception) {
+                          bubbleView?.visibility = View.VISIBLE
+                          Toast.makeText(
+                              this@FloatingOverlayService,
+                              "Capture error: ${e.javaClass.simpleName}",
+                              Toast.LENGTH_LONG
+                          ).show()
+                      } finally {
+                          isCapturing = false
+                      }
+                  }
+              }
+
+              private fun showOverlayViewer() {
+                  if (overlayView != null) return
+
+                  val params = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  )
+
+                  val owner = ComposeOverlayOwner().apply { onCreate() }
+                  val view = ComposeView(this).apply {
+                      setViewTreeLifecycleOwner(owner)
+                      setViewTreeViewModelStoreOwner(owner)
+                      setViewTreeSavedStateRegistryOwner(owner)
+                      setContent {
+                          val bmp = overlayBitmapState.value
+                          if (bmp != null) {
+                              MangaLensTheme {
+                                  OverlayViewer(
+                                      bitmap = bmp,
+                                      bubbles = overlayBubbles.value,
+                                      analysis = overlayAnalysisState.value,
+                                      readingDirection = readingDirection,
+                                      onDismiss = { dismissOverlayAndReleaseBitmap() }
+                                  )
+                              }
+                          }
+                      }
+                  }
+
+                  overlayOwner = owner
+                  overlayView = view
+                  windowManager.addView(view, params)
+              }
+
+              private fun dismissOverlayAndReleaseBitmap() {
+                  overlayView?.let { view ->
+                      if (view.isAttachedToWindow) windowManager.removeView(view)
+                  }
+                  overlayView = null
+                  overlayOwner?.onDestroy()
+                  overlayOwner = null
+
+                  // Clear Compose state first and recycle bitmap on next frame to avoid recycled-draw crashes
+                  val toRecycle = activeBitmap
+                  overlayBitmapState.value = null
+                  overlayBubbles.value = emptyList()
+                  overlayAnalysisState.value = null
+                  activeBitmap = null
+                  if (toRecycle != null) {
+                      Handler(Looper.getMainLooper()).post {
+                          if (!toRecycle.isRecycled) toRecycle.recycle()
+                      }
+                  }
+
+                  bubbleView?.visibility = View.VISIBLE
+              }
+
+              override fun onDestroy() {
+                  dismissOverlayAndReleaseBitmap()
+                  bubbleView?.let { view ->
+                      if (view.isAttachedToWindow) windowManager.removeView(view)
+                  }
+                  bubbleView = null
+                  bubbleOwner?.onDestroy()
+                  bubbleOwner = null
+
+                  captureManager.release()
+                  bubbleDetector.close()
+                  serviceScope.cancel()
+                  isRunning = false
+                  super.onDestroy()
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              private fun createNotificationChannel() {
+                  val channel = NotificationChannel(
+                      CHANNEL_ID,
+                      "MangaLens Overlay",
+                      NotificationManager.IMPORTANCE_LOW
+                  ).apply {
+                      description = "Keeps the floating speech-bubble zoom icon active above Chrome."
+                  }
+                  getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+              }
+
+              companion object {
+                  const val ACTION_START = "com.mangalens.app.START"
+                  const val ACTION_STOP = "com.mangalens.app.STOP"
+                  const val ACTION_SET_DIRECTION = "com.mangalens.app.SET_DIRECTION"
+
+                  const val EXTRA_RESULT_CODE = "result_code"
+                  const val EXTRA_RESULT_DATA = "result_data"
+                  const val EXTRA_DIRECTION = "direction"
+
+                  private const val CHANNEL_ID = "mangalens_overlay"
+                  private const val NOTIFICATION_ID = 404
+
+                  @Volatile
+                  var isRunning: Boolean = false
+                      private set
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/ui/FloatingBubble.kt"
+          package com.mangalens.app.ui
+
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.ZoomIn
+          import androidx.compose.material3.Icon
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.draw.shadow
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.unit.dp
+
+          @Composable
+          fun FloatingBubbleIcon() {
+              Box(
+                  modifier = Modifier
+                      .size(50.dp)
+                      .shadow(10.dp, CircleShape)
+                      .clip(CircleShape)
+                      .background(Color(0xE6111114))
+                      .border(1.5.dp, Color(0xFFF59E0B), CircleShape),
+                  contentAlignment = Alignment.Center
+              ) {
+                  Icon(
+                      imageVector = Icons.Rounded.ZoomIn,
+                      contentDescription = "Zoom speech bubbles",
+                      tint = Color(0xFFFAFAFA),
+                      modifier = Modifier.size(22.dp)
+                  )
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/ui/OverlayViewer.kt"
+          package com.mangalens.app.ui
+
+          import android.graphics.Bitmap
+          import androidx.compose.animation.core.FastOutSlowInEasing
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.Image
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.gestures.detectTapGestures
+          import androidx.compose.foundation.interaction.MutableInteractionSource
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxHeight
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.navigationBarsPadding
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.statusBarsPadding
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.geometry.CornerRadius
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.geometry.Size
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.graphics.nativeCanvas
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.layout.onSizeChanged
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
+          import android.widget.Toast
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.IntSize
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.mangalens.app.model.PageAnalysisReport
+          import com.mangalens.app.model.PanelReport
+          import com.mangalens.app.model.ReadingDirection
+          import com.mangalens.app.model.SpeechBubble
+          import com.mangalens.app.model.TextElementKind
+          import kotlin.math.min
+
+          private const val ZOOM_ANIM_MS = 250
+
+          @Composable
+          fun OverlayViewer(
+              bitmap: Bitmap,
+              bubbles: List<SpeechBubble>,
+              analysis: PageAnalysisReport?,
+              readingDirection: ReadingDirection,
+              onDismiss: () -> Unit
+          ) {
+              var selectedIndex by remember { mutableIntStateOf(-1) }
+              var showGuide by remember { mutableStateOf(false) }
+              var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+              val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+              val activeBubble = bubbles.getOrNull(selectedIndex)
+
+              // Compute smooth zoom scale & center offset to make the active bubble comfortably readable
+              val targetScale = remember(activeBubble, viewportSize) {
+                  if (activeBubble == null || viewportSize.width == 0) {
+                      1f
+                  } else {
+                      val sx = (viewportSize.width * 0.78f) / activeBubble.bounds.width().coerceAtLeast(1f)
+                      val sy = (viewportSize.height * 0.42f) / activeBubble.bounds.height().coerceAtLeast(1f)
+                      min(sx, sy).coerceIn(1.75f, 3.8f)
+                  }
+              }
+
+              val targetOffsetX = remember(activeBubble, targetScale, viewportSize) {
+                  if (activeBubble == null || viewportSize.width == 0) 0f
+                  else (viewportSize.width / 2f - activeBubble.bounds.centerX()) * targetScale
+              }
+
+              val targetOffsetY = remember(activeBubble, targetScale, viewportSize) {
+                  if (activeBubble == null || viewportSize.height == 0) 0f
+                  else (viewportSize.height / 2f - activeBubble.bounds.centerY()) * targetScale
+              }
+
+              val animSpec = tween<Float>(durationMillis = ZOOM_ANIM_MS, easing = FastOutSlowInEasing)
+              val scale by animateFloatAsState(targetScale, animSpec, label = "zoomScale")
+              val offsetX by animateFloatAsState(targetOffsetX, animSpec, label = "zoomOffsetX")
+              val offsetY by animateFloatAsState(targetOffsetY, animSpec, label = "zoomOffsetY")
+
+              fun goNext() {
+                  if (bubbles.isEmpty()) return
+                  selectedIndex = if (selectedIndex < 0) 0 else (selectedIndex + 1).coerceAtMost(bubbles.lastIndex)
+              }
+
+              fun goPrev() {
+                  if (bubbles.isEmpty()) return
+                  selectedIndex = if (selectedIndex <= 0) 0 else selectedIndex - 1
+              }
+
+              Box(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .background(Color(0xF509090B))
+                      .onSizeChanged { viewportSize = it }
+              ) {
+                  // Transformable screenshot layer + detected bubble highlights
+                  Box(
+                      modifier = Modifier
+                          .fillMaxSize()
+                          .graphicsLayer {
+                              scaleX = scale
+                              scaleY = scale
+                              translationX = offsetX
+                              translationY = offsetY
+                          }
+                          .pointerInput(bubbles, selectedIndex) {
+                              detectTapGestures { tapOffset ->
+                                  // Convert tap coordinates from transformed view back to bitmap coordinates
+                                  val bx = (tapOffset.x - viewportSize.width / 2f - offsetX) / scale + viewportSize.width / 2f
+                                  val by = (tapOffset.y - viewportSize.height / 2f - offsetY) / scale + viewportSize.height / 2f
+
+                                  val hit = bubbles.indexOfFirst { it.bounds.contains(bx, by) }
+                                  if (hit >= 0) {
+                                      selectedIndex = hit
+                                  } else {
+                                      // Tapping outside any bubble dismisses immediately back to Chrome
+                                      onDismiss()
+                                  }
+                              }
+                          }
+                  ) {
+                      Image(
+                          bitmap = imageBitmap,
+                          contentDescription = "Captured screen",
+                          contentScale = ContentScale.Fit,
+                          modifier = Modifier.fillMaxSize()
+                      )
+
+                      // Crisp bubble bounding outlines + numbered reading-order badges
+                      Canvas(modifier = Modifier.fillMaxSize()) {
+                          val badgePaint = android.graphics.Paint().apply {
+                              color = android.graphics.Color.parseColor("#09090B")
+                              textSize = 26f
+                              textAlign = android.graphics.Paint.Align.CENTER
+                              isAntiAlias = true
+                              typeface = android.graphics.Typeface.DEFAULT_BOLD
+                          }
+                          val textYOffset = -(badgePaint.descent() + badgePaint.ascent()) / 2f
+
+                          bubbles.forEachIndexed { idx, bubble ->
+                              val isSelected = idx == selectedIndex
+                              val strokeColor = if (isSelected) Color(0xFFF59E0B) else Color(0x99F59E0B)
+                              drawRoundRect(
+                                  color = if (isSelected) Color(0x14F59E0B) else Color(0x1AF59E0B),
+                                  topLeft = Offset(bubble.bounds.left, bubble.bounds.top),
+                                  size = Size(bubble.bounds.width(), bubble.bounds.height()),
+                                  cornerRadius = CornerRadius(18f, 18f)
+                              )
+                              drawRoundRect(
+                                  color = strokeColor,
+                                  topLeft = Offset(bubble.bounds.left, bubble.bounds.top),
+                                  size = Size(bubble.bounds.width(), bubble.bounds.height()),
+                                  cornerRadius = CornerRadius(18f, 18f),
+                                  style = Stroke(width = if (isSelected) 3f else 2.5f)
+                              )
+                              if (selectedIndex < 0) {
+                                  val badgeCenter = Offset(bubble.bounds.left + 12f, bubble.bounds.top + 12f)
+                                  drawCircle(color = Color(0xFFF59E0B), radius = 19f, center = badgeCenter)
+                                  drawIntoCanvas { canvas ->
+                                      canvas.nativeCanvas.drawText(
+                                          "${idx + 1}",
+                                          badgeCenter.x,
+                                          badgeCenter.y + textYOffset,
+                                          badgePaint
+                                      )
+                                  }
+                              }
+                          }
+                      }
+                  }
+
+                  // Invisible left/right side-tap zones when zoomed into a bubble
+                  if (activeBubble != null) {
+                      Row(modifier = Modifier.fillMaxSize()) {
+                          Box(
+                              modifier = Modifier
+                                  .weight(0.24f)
+                                  .fillMaxHeight()
+                                  .clickable(
+                                      indication = null,
+                                      interactionSource = remember { MutableInteractionSource() }
+                                  ) {
+                                      if (readingDirection == ReadingDirection.RTL) goNext() else goPrev()
+                                  }
+                          )
+                          Box(
+                              modifier = Modifier
+                                  .weight(0.52f)
+                                  .fillMaxHeight()
+                                  .clickable(
+                                      indication = null,
+                                      interactionSource = remember { MutableInteractionSource() }
+                                  ) { onDismiss() }
+                          )
+                          Box(
+                              modifier = Modifier
+                                  .weight(0.24f)
+                                  .fillMaxHeight()
+                                  .clickable(
+                                      indication = null,
+                                      interactionSource = remember { MutableInteractionSource() }
+                                  ) {
+                                      if (readingDirection == ReadingDirection.RTL) goPrev() else goNext()
+                                  }
+                          )
+                      }
+                  }
+
+                  // Minimal top dismissal bar
+                  Row(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .statusBarsPadding()
+                          .padding(horizontal = 16.dp, vertical = 12.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      Text(
+                          text = if (activeBubble != null) {
+                              "Bubble ${selectedIndex + 1} / ${bubbles.size} · ${readingDirection.name}"
+                          } else {
+                              "${bubbles.size} bubbles · ${readingDirection.name}"
+                          },
+                          color = Color(0xFFE4E4E7),
+                          fontSize = 13.sp,
+                          fontWeight = FontWeight.Medium
+                      )
+
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          if (analysis != null) {
+                              Box(
+                                  modifier = Modifier
+                                      .clip(RoundedCornerShape(10.dp))
+                                      .background(if (showGuide) Color(0xFFF59E0B) else Color(0xE618181B))
+                                      .border(
+                                          1.dp,
+                                          if (showGuide) Color.Transparent else Color(0x26FFFFFF),
+                                          RoundedCornerShape(10.dp)
+                                      )
+                                      .clickable { showGuide = !showGuide }
+                                      .padding(horizontal = 12.dp, vertical = 8.dp)
+                              ) {
+                                  Text(
+                                      text = if (showGuide) "Close Guide" else "Guide",
+                                      color = if (showGuide) Color(0xFF09090B) else Color(0xFFF59E0B),
+                                      fontSize = 13.sp,
+                                      fontWeight = FontWeight.SemiBold
+                                  )
+                              }
+                          }
+
+                          Box(
+                              modifier = Modifier
+                                  .clip(RoundedCornerShape(10.dp))
+                                  .background(Color(0xE618181B))
+                                  .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(10.dp))
+                                  .clickable { onDismiss() }
+                                  .padding(horizontal = 14.dp, vertical = 8.dp)
+                          ) {
+                              Text(
+                                  text = "Back to Chrome",
+                                  color = Color(0xFFFAFAFA),
+                                  fontSize = 13.sp,
+                                  fontWeight = FontWeight.Medium
+                              )
+                          }
+                      }
+                  }
+
+                  // Bottom reading-order controls
+                  if (!showGuide) {
+                      Row(
+                          modifier = Modifier
+                              .align(Alignment.BottomCenter)
+                              .fillMaxWidth()
+                              .navigationBarsPadding()
+                              .padding(horizontal = 16.dp, vertical = 16.dp),
+                          horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                      ) {
+                          OverlayControlButton(
+                              label = "Prev",
+                              enabled = bubbles.isNotEmpty() && selectedIndex > 0,
+                              onClick = { goPrev() }
+                          )
+                          if (activeBubble != null) {
+                              OverlayControlButton(
+                                  label = "Full Page",
+                                  enabled = true,
+                                  onClick = { selectedIndex = -1 }
+                              )
+                          }
+                          OverlayControlButton(
+                              label = if (selectedIndex < 0) "Start Zoom" else "Next",
+                              enabled = bubbles.isNotEmpty() && selectedIndex < bubbles.lastIndex,
+                              primary = true,
+                              onClick = { goNext() }
+                          )
+                      }
+                  }
+
+                  // 5-part on-device Reading Guide sheet
+                  if (showGuide && analysis != null) {
+                      ReadingGuideSheet(
+                          analysis = analysis,
+                          onJumpToBubble = { idx ->
+                              showGuide = false
+                              if (idx in bubbles.indices) {
+                                  selectedIndex = idx
+                              }
+                          },
+                          onClose = { showGuide = false }
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          private fun ReadingGuideSheet(
+              analysis: PageAnalysisReport,
+              onJumpToBubble: (Int) -> Unit,
+              onClose: () -> Unit
+          ) {
+              val scroll = rememberScrollState()
+              val context = LocalContext.current
+
+              Box(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .background(Color(0xF509090B))
+                      .statusBarsPadding()
+                      .navigationBarsPadding()
+                      .padding(top = 62.dp, start = 14.dp, end = 14.dp, bottom = 14.dp)
+              ) {
+                  Column(
+                      modifier = Modifier
+                          .fillMaxSize()
+                          .clip(RoundedCornerShape(16.dp))
+                          .background(Color(0xFF111114))
+                          .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(16.dp))
+                          .verticalScroll(scroll)
+                          .padding(16.dp),
+                      verticalArrangement = Arrangement.spacedBy(14.dp)
+                  ) {
+                      // Header with Copy + Done
+                      Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                          verticalAlignment = Alignment.CenterVertically
+                      ) {
+                          Column(modifier = Modifier.weight(1f)) {
+                              Text(
+                                  text = "Reading Order Guide",
+                                  color = Color(0xFFFAFAFA),
+                                  fontSize = 18.sp,
+                                  fontWeight = FontWeight.Bold
+                              )
+                              Text(
+                                  text = "Horizontal bands T→B, text R→L verbatim",
+                                  color = Color(0xFFA1A1AA),
+                                  fontSize = 12.sp
+                              )
+                          }
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Box(
+                                  modifier = Modifier
+                                      .clip(RoundedCornerShape(8.dp))
+                                      .background(Color(0xFF1F1F23))
+                                      .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(8.dp))
+                                      .clickable {
+                                          val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                          cm.setPrimaryClip(ClipData.newPlainText("MangaLens Transcript", analysis.toPlainText()))
+                                          Toast.makeText(context, "Copied transcript", Toast.LENGTH_SHORT).show()
+                                      }
+                                      .padding(horizontal = 10.dp, vertical = 6.dp)
+                              ) {
+                                  Text("Copy", color = Color(0xFFE4E4E7), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                              }
+                              Box(
+                                  modifier = Modifier
+                                      .clip(RoundedCornerShape(8.dp))
+                                      .background(Color(0xFF1F1F23))
+                                      .clickable { onClose() }
+                                      .padding(horizontal = 12.dp, vertical = 6.dp)
+                              ) {
+                                  Text("Done", color = Color(0xFFF59E0B), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                              }
+                          }
+                      }
+
+                      // Bands/Panels in exact requested format
+                      analysis.bands.forEach { panel ->
+                          PanelCardItem(panel = panel, onTap = { onJumpToBubble(panel.firstBubbleIndex) })
+                      }
+
+                      // Summary block
+                      Column(
+                          modifier = Modifier
+                              .fillMaxWidth()
+                              .clip(RoundedCornerShape(12.dp))
+                              .background(Color(0xFF18181B))
+                              .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(12.dp))
+                              .padding(12.dp)
+                      ) {
+                          Text(
+                              text = "Summary",
+                              color = Color(0xFFF59E0B),
+                              fontSize = 12.sp,
+                              fontWeight = FontWeight.SemiBold
+                          )
+                          Spacer(Modifier.height(6.dp))
+                          Text(
+                              text = analysis.summary,
+                              color = Color(0xFFFAFAFA),
+                              fontSize = 13.sp,
+                              lineHeight = 19.sp
+                          )
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun PanelCardItem(
+              panel: PanelReport,
+              onTap: () -> Unit
+          ) {
+              Column(
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .clip(RoundedCornerShape(12.dp))
+                      .background(Color(0xFF18181B))
+                      .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(12.dp))
+                      .clickable(enabled = panel.firstBubbleIndex >= 0) { onTap() }
+                      .padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      Text(
+                          text = "Band/Panel ${panel.number} (${panel.positionLabel}):",
+                          color = Color(0xFFF59E0B),
+                          fontSize = 13.sp,
+                          fontWeight = FontWeight.SemiBold
+                      )
+                      if (panel.firstBubbleIndex >= 0) {
+                          Text("Zoom →", color = Color(0xFFA1A1AA), fontSize = 11.sp)
+                      }
+                  }
+                  Text("- Visual: ${panel.visual}", color = Color(0xFFA1A1AA), fontSize = 11.sp)
+
+                  if (panel.entries.isNotEmpty()) {
+                      Text("- Text:", color = Color(0xFFE4E4E7), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                      panel.entries.forEach { entry ->
+                          val kindColor = when (entry.kind) {
+                              TextElementKind.SFX -> Color(0xFFFBBF24)
+                              TextElementKind.NARRATOR -> Color(0xFF93C5FD)
+                              TextElementKind.THOUGHT -> Color(0xFFC4B5FD)
+                              TextElementKind.SPEECH -> Color(0xFFFAFAFA)
+                          }
+                          Text(
+                              text = "  ${entry.order}. [${entry.kind.tag}] (${entry.speakerOrLocation}): '${entry.exactText}'",
+                              color = if (entry.isUnclear) Color(0xFFFBBF24) else kindColor,
+                              fontSize = 12.sp,
+                              lineHeight = 17.sp
+                          )
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun OverlayControlButton(
+              label: String,
+              enabled: Boolean,
+              primary: Boolean = false,
+              onClick: () -> Unit
+          ) {
+              val bg = when {
+                  !enabled -> Color(0x9918181B)
+                  primary -> Color(0xFFF59E0B)
+                  else -> Color(0xE618181B)
+              }
+              val fg = when {
+                  !enabled -> Color(0x66FFFFFF)
+                  primary -> Color(0xFF09090B)
+                  else -> Color(0xFFFAFAFA)
+              }
+              Box(
+                  modifier = Modifier
+                      .clip(RoundedCornerShape(12.dp))
+                      .background(bg)
+                      .border(1.dp, if (primary) Color.Transparent else Color(0x26FFFFFF), RoundedCornerShape(12.dp))
+                      .clickable(enabled = enabled) { onClick() }
+                      .padding(horizontal = 18.dp, vertical = 12.dp)
+              ) {
+                  Text(
+                      text = label,
+                      color = fg,
+                      fontSize = 14.sp,
+                      fontWeight = FontWeight.SemiBold
+                  )
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/ui/SetupScreen.kt"
+          package com.mangalens.app.ui
+
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.safeDrawingPadding
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.HorizontalDivider
+          import androidx.compose.material3.Switch
+          import androidx.compose.material3.SwitchDefaults
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.mangalens.app.model.ReadingDirection
+
+          @Composable
+          fun SetupScreen(
+              overlayEnabled: Boolean,
+              captureEnabled: Boolean,
+              readingDirection: ReadingDirection,
+              onToggleOverlay: () -> Unit,
+              onToggleCapture: (Boolean) -> Unit,
+              onChangeDirection: (ReadingDirection) -> Unit
+          ) {
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .background(Color(0xFF09090B))
+                      .safeDrawingPadding()
+                      .padding(horizontal = 24.dp, vertical = 28.dp)
+              ) {
+                  Text(
+                      text = "MangaLens",
+                      color = Color(0xFFFAFAFA),
+                      fontSize = 28.sp,
+                      fontWeight = FontWeight.Bold
+                  )
+                  Spacer(modifier = Modifier.height(6.dp))
+                  Text(
+                      text = "Floating speech-bubble zoom for Chrome. 100% on-device—nothing saved or uploaded.",
+                      color = Color(0xFFA1A1AA),
+                      fontSize = 14.sp,
+                      lineHeight = 20.sp
+                  )
+
+                  Spacer(modifier = Modifier.height(32.dp))
+
+                  // Permission 1: Overlay Window
+                  PermissionToggleRow(
+                      title = "Overlay Permission",
+                      subtitle = "Draw the floating bubble over Google Chrome",
+                      checked = overlayEnabled,
+                      onCheckedChange = { onToggleOverlay() }
+                  )
+
+                  HorizontalDivider(
+                      color = Color(0x14FFFFFF),
+                      modifier = Modifier.padding(vertical = 18.dp)
+                  )
+
+                  // Permission 2: Screen Capture (MediaProjection)
+                  PermissionToggleRow(
+                      title = "Screen Capture",
+                      subtitle = "Capture the current screen in RAM on tap",
+                      checked = captureEnabled,
+                      enabled = overlayEnabled,
+                      onCheckedChange = onToggleCapture
+                  )
+
+                  Spacer(modifier = Modifier.height(32.dp))
+
+                  Text(
+                      text = "Reading Order",
+                      color = Color(0xFFE4E4E7),
+                      fontSize = 14.sp,
+                      fontWeight = FontWeight.Medium
+                  )
+                  Spacer(modifier = Modifier.height(10.dp))
+
+                  Row(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .clip(RoundedCornerShape(12.dp))
+                          .background(Color(0xFF18181B))
+                          .padding(4.dp),
+                      horizontalArrangement = Arrangement.spacedBy(4.dp)
+                  ) {
+                      DirectionOption(
+                          label = "RTL · Manga",
+                          selected = readingDirection == ReadingDirection.RTL,
+                          modifier = Modifier.weight(1f),
+                          onClick = { onChangeDirection(ReadingDirection.RTL) }
+                      )
+                      DirectionOption(
+                          label = "LTR · Manhwa",
+                          selected = readingDirection == ReadingDirection.LTR,
+                          modifier = Modifier.weight(1f),
+                          onClick = { onChangeDirection(ReadingDirection.LTR) }
+                      )
+                  }
+
+                  Spacer(modifier = Modifier.weight(1f))
+
+                  Text(
+                      text = if (overlayEnabled && captureEnabled) {
+                          "Ready — switch to Chrome and tap the edge bubble."
+                      } else {
+                          "Enable both toggles above (choose 'Entire screen' when prompted) to launch the floating button."
+                      },
+                      color = Color(0xFF71717A),
+                      fontSize = 13.sp,
+                      lineHeight = 18.sp
+                  )
+              }
+          }
+
+          @Composable
+          private fun PermissionToggleRow(
+              title: String,
+              subtitle: String,
+              checked: Boolean,
+              enabled: Boolean = true,
+              onCheckedChange: (Boolean) -> Unit
+          ) {
+              Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                  Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                      Text(
+                          text = title,
+                          color = if (enabled) Color(0xFFFAFAFA) else Color(0xFF71717A),
+                          fontSize = 16.sp,
+                          fontWeight = FontWeight.SemiBold
+                      )
+                      Spacer(modifier = Modifier.height(3.dp))
+                      Text(
+                          text = subtitle,
+                          color = Color(0xFF71717A),
+                          fontSize = 13.sp
+                      )
+                  }
+
+                  Switch(
+                      checked = checked,
+                      enabled = enabled,
+                      onCheckedChange = onCheckedChange,
+                      colors = SwitchDefaults.colors(
+                          checkedThumbColor = Color(0xFF09090B),
+                          checkedTrackColor = Color(0xFFF59E0B),
+                          uncheckedThumbColor = Color(0xFFA1A1AA),
+                          uncheckedTrackColor = Color(0xFF27272A)
+                      )
+                  )
+              }
+          }
+
+          @Composable
+          private fun DirectionOption(
+              label: String,
+              selected: Boolean,
+              modifier: Modifier = Modifier,
+              onClick: () -> Unit
+          ) {
+              Column(
+                  modifier = modifier
+                      .clip(RoundedCornerShape(9.dp))
+                      .background(if (selected) Color(0xFF27272A) else Color.Transparent)
+                      .border(
+                          width = 1.dp,
+                          color = if (selected) Color(0x26FFFFFF) else Color.Transparent,
+                          shape = RoundedCornerShape(9.dp)
+                      )
+                      .clickable { onClick() }
+                      .padding(vertical = 10.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                  Text(
+                      text = label,
+                      color = if (selected) Color(0xFFFAFAFA) else Color(0xFF71717A),
+                      fontSize = 13.sp,
+                      fontWeight = FontWeight.Medium
+                  )
+              }
+          }
+          __MANGALENS_EOF__
+
+          cat <<'__MANGALENS_EOF__' > "app/src/main/java/com/mangalens/app/ui/theme/Theme.kt"
+          package com.mangalens.app.ui.theme
+
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.darkColorScheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.graphics.Color
+
+          private val DarkPalette = darkColorScheme(
+              primary = Color(0xFFF59E0B),
+              onPrimary = Color(0xFF09090B),
+              background = Color(0xFF09090B),
+              onBackground = Color(0xFFFAFAFA),
+              surface = Color(0xFF111114),
+              onSurface = Color(0xFFFAFAFA),
+              surfaceVariant = Color(0xFF18181B),
+              onSurfaceVariant = Color(0xFFA1A1AA)
+          )
+
+          @Composable
+          fun MangaLensTheme(content: @Composable () -> Unit) {
+              MaterialTheme(
+                  colorScheme = DarkPalette,
+                  content = content
+              )
+          }
+          __MANGALENS_EOF__
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK 35
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "sdk.dir=$SDK_ROOT" > local.properties
+          SDKMGR="$(command -v sdkmanager || echo "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platform-tools" "build-tools;35.0.0" "platforms;android-35"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MangaLens-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
